@@ -283,10 +283,12 @@ tbody tr:hover {{ background: var(--hover); }}
   border: 1px solid var(--border); border-radius: 10px; font-size: .92rem;
 }}
 .providers h2 {{ font-size: 1.15rem; margin: 0 0 .75rem; }}
-.providers h3 {{ font-size: 1rem; margin: 1rem 0 .35rem; }}
-.providers h3:first-of-type {{ margin-top: 0; }}
-.providers ul {{ margin: .35rem 0 .75rem; padding-left: 1.25rem; }}
-.providers li {{ margin: .2rem 0; }}
+.providers .table-wrap {{ border: none; border-radius: 0; background: transparent; }}
+.providers th, .providers td {{
+  text-align: left; white-space: nowrap; padding: .5rem .6rem;
+}}
+.providers th:first-child, .providers td:first-child {{ white-space: nowrap; }}
+.providers th:last-child, .providers td:last-child {{ white-space: normal; overflow-wrap: anywhere; }}
 .providers code {{
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: .85em; background: var(--head); padding: .1rem .35rem; border-radius: 4px;
@@ -333,7 +335,12 @@ def main(argv: list[str] | None = None) -> int:
     rows = collect_rows(config, snapshot, datetime.now(timezone.utc))
 
     providers_md = PROVIDERS_PATH.read_text(encoding="utf-8") if PROVIDERS_PATH.exists() else ""
-    providers_html = markdown.markdown(providers_md) if providers_md.strip() else ""
+    providers_html = (
+        markdown.markdown(providers_md, extensions=["tables"])
+        .replace("<table>", '<div class="table-wrap"><table>')
+        .replace("</table>", "</table></div>")
+        if providers_md.strip() else ""
+    )
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
