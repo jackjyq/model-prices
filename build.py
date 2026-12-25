@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pyyaml"]
+# ///
+"""Build a static HTML table of LLM prices in CNY from config.yaml.
+
+Price data comes from https://github.com/wakamex/model-prices (published snapshot).
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import sys
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent
+CONFIG_PATH = ROOT / "config.yaml"
+OUTPUT_PATH = ROOT / "public" / "index.html"
+
+SNAPSHOT_INDEX = "https://raw.githubusercontent.com/wakamex/model-prices/data/v2/latest.json"
+SNAPSHOT_URL = "https://raw.githubusercontent.com/wakamex/model-prices/data/v2/{sha}.json"
+
+
+def fetch_json(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return json.load(response)
+
+
+def parse_time(value: str | None) -> datetime:
+    """Parse an ISO time; a missing start means the beginning of time."""
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def load_snapshot(path: str | None) -> tuple[dict, str]:
+    """Return (snapshot, published_at). `path` reads a local snapshot JSON."""
+    if path:
+        snapshot = json.loads(Path(path).read_text(encoding="utf-8"))
+        return snapshot, snapshot.get("updated_at", "")
+    index = fetch_json(SNAPSHOT_INDEX)
+    snapshot = fetch_json(SNAPSHOT_URL.format(sha=index["sha256"]))
+    return snapshot, index.get("published_at", snapshot.get("updated_at", ""))
+
+
+def current_rates(entries: dict, now: datetime) -> dict | None:
+    """The standard rates in effect now, from the model's price timeline."""
+    best: tuple[datetime, dict] | None = None
+    for entry in entries.get("standard", []):
+        rates = entry.get("rates")
+        if not rates:
+            continue
+        start = parse_time(entry.get("start"))
+        if start <= now and (best is None or start > best[0]):
+            best = (start, rates)
+    return best[1] if best else None
+
+
+def money(usd: float, rate: float) -> str:
+    """Format a USD price as CNY, trimming trailing zeros."""
+    value = usd * rate
+    if value == 0:
+        return "免费"
+    if value >= 1:
+        text = f"{value:.2f}"
+    elif value >= 0.1:
+        text = f"{value:.3f}"
+    elif value >= 0.01:
+        text = f"{value:.4f}"
+    else:
+        text = f"{value:.5f}"
+    return text.rstrip("0").rstrip(".")
+
+
+def tier_note(tiers: list[dict], rate: float) -> str:
+    """Tooltip text for the long-context column."""
+    parts = []
+    for tier in sorted(tiers, key=lambda item: item.get("above", 0)):
+        above = tier.get("above")
+        if above is None:
+            continue
+        prices = []
+        if tier.get("input") is not None:
+            prices.append(f"输入 ¥{money(tier['input'], rate)}")
+        if tier.get("cache_read") is not None:
+            prices.append(f"缓存输入 ¥{money(tier['cache_read'], rate)}")
+        if tier.get("output") is not None:
+            prices.append(f"输出 ¥{money(tier['output'], rate)}")
+        if prices:
+            parts.append(f"超过 {above // 1000:,}K tokens：{'，'.join(prices)}")
+    return "；".join(parts)
+
+
+def collect_rows(config: dict, snapshot: dict, now: datetime) -> list[dict]:
+    selected = config.get("models") or {}
+    prices = snapshot.get("prices", {})
+    rows = []
+    for provider, models in selected.items():
+        if not models:
+            continue
+        provider_prices = prices.get(provider, {})
+        for model in models:
+            model = str(model)
+            entries = provider_prices.get(model)
+            if not entries:
+                print(f"warning: {provider}/{model} 不在价格数据中，已跳过", file=sys.stderr)
+                continue
+            rates = current_rates(entries, now)
+            if not rates:
+                print(f"warning: {provider}/{model} 没有可用价格，已跳过", file=sys.stderr)
+                continue
+            rows.append({"provider": str(provider), "model": model, "rates": rates})
+    rows.sort(key=lambda row: (
+        row["rates"].get("input") or 0,
+        row["rates"].get("output") or 0,
+        row["model"].lower(),
+    ))
+    return rows
+
+
+def price_cell(usd: float | None, rate: float) -> str:
+    if usd is None:
+        return '<td class="num muted">-</td>'
+    return f'<td class="num">{html.escape(money(usd, rate))}</td>'
+
+
+def render_html(rows: list[dict], rate: float, updated: str) -> str:
+    body = []
+    for row in rows:
+        rates = row["rates"]
+        tiers = rates.get("tiers") or []
+        if tiers:
+            above = min(tier["above"] for tier in tiers if tier.get("above"))
+            note = tier_note(tiers, rate)
+            longer = (
+                f'<td class="num" title="{html.escape(note)}">&gt; {above // 1000:,}K</td>'
+                if note else f'<td class="num">&gt; {above // 1000:,}K</td>'
+            )
+        else:
+            longer = '<td class="num muted">-</td>'
+        since = (rates.get("valid_from") or "")[:10]
+        body.append(
+            "<tr>"
+            f'<td><span class="model">{html.escape(row["model"])}</span>'
+            f'<span class="provider">{html.escape(row["provider"])}</span></td>'
+            f'{price_cell(rates.get("input"), rate)}'
+            f'{price_cell(rates.get("cache_read"), rate)}'
+            f'{price_cell(rates.get("cache_write"), rate)}'
+            f'{price_cell(rates.get("output"), rate)}'
+            f"{longer}"
+            f'<td class="num muted">{html.escape(since) if since else "-"}</td>'
+            "</tr>"
+        )
+
+    if body:
+        table_html = (
+            '<div class="table-wrap"><table>\n'
+            "<thead><tr><th>模型</th><th>输入</th><th>缓存输入</th><th>缓存写入</th>"
+            "<th>输出</th><th>长上下文</th><th>生效日期</th></tr></thead>\n"
+            "<tbody>\n" + "\n".join(body) + "\n</tbody>\n</table></div>"
+        )
+    else:
+        table_html = '<p class="empty">配置中没有启用的模型，请编辑 config.yaml 取消注释想要展示的模型。</p>'
+
+    updated_text = ""
+    if updated:
+        dt = parse_time(updated)
+        updated_text = f"（数据更新于 {dt.strftime('%Y-%m-%d %H:%M')} UTC）"
+    rate_text = f"{rate:g}"
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大模型价格表</title>
+<style>
+:root {{
+  color-scheme: light dark;
+  --bg: #f6f7f9; --card: #fff; --text: #1f2328; --muted: #656d76;
+  --border: #d8dee4; --head: #f0f3f6; --hover: #f6f8fa; --accent: #0969da;
+}}
+@media (prefers-color-scheme: dark) {{
+  :root {{
+    --bg: #0d1117; --card: #161b22; --text: #e6edf3; --muted: #8b949e;
+    --border: #30363d; --head: #1c2128; --hover: #1f2630; --accent: #58a6ff;
+  }}
+}}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC",
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  line-height: 1.5;
+}}
+main {{ max-width: 1080px; margin: 0 auto; padding: 2rem 1rem 3rem; }}
+h1 {{ font-size: 1.5rem; margin: 0 0 .35rem; }}
+.subtitle {{ margin: 0 0 1.25rem; color: var(--muted); font-size: .9rem; }}
+.table-wrap {{
+  overflow-x: auto; background: var(--card);
+  border: 1px solid var(--border); border-radius: 10px;
+}}
+table {{ width: 100%; border-collapse: collapse; font-size: .92rem; }}
+th, td {{
+  padding: .6rem .75rem; border-bottom: 1px solid var(--border);
+  text-align: right; white-space: nowrap;
+}}
+th:first-child, td:first-child {{ text-align: left; white-space: normal; }}
+thead th {{ background: var(--head); font-weight: 600; }}
+tbody tr:last-child td {{ border-bottom: none; }}
+tbody tr:hover {{ background: var(--hover); }}
+.model {{ font-weight: 600; }}
+.provider {{ display: block; font-size: .8rem; color: var(--muted); font-weight: 400; }}
+.num {{ font-variant-numeric: tabular-nums; }}
+.muted {{ color: var(--muted); }}
+.empty {{ color: var(--muted); padding: 1.5rem; background: var(--card);
+  border: 1px solid var(--border); border-radius: 10px; }}
+footer {{ margin-top: 1rem; font-size: .8rem; color: var(--muted); }}
+a {{ color: var(--accent); text-decoration: none; }}
+a:hover {{ text-decoration: underline; }}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>大模型价格表</h1>
+    <p class="subtitle">单位：人民币元 / 百万 tokens · 按 1 USD = {rate_text} CNY 换算 · 按输入价格从低到高排序</p>
+  </header>
+  {table_html}
+  <footer>
+    <p>价格数据：<a href="https://github.com/wakamex/model-prices">wakamex/model-prices</a>{updated_text}
+       · 汇率：1 USD = {rate_text} CNY</p>
+  </footer>
+</main>
+</body>
+</html>
+"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default=str(CONFIG_PATH), help="配置文件路径")
+    parser.add_argument("--output", default=str(OUTPUT_PATH), help="输出 HTML 路径")
+    parser.add_argument("--snapshot", help="本地 snapshot JSON 路径（默认在线下载最新数据）")
+    args = parser.parse_args(argv)
+
+    config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8")) or {}
+    rate = float(config.get("exchange_rate", 7.2))
+    if rate <= 0:
+        parser.error("exchange_rate 必须大于 0")
+
+    snapshot, updated = load_snapshot(args.snapshot)
+    rows = collect_rows(config, snapshot, datetime.now(timezone.utc))
+
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(render_html(rows, rate, updated), encoding="utf-8")
+    print(f"已生成 {output}（{len(rows)} 个模型，汇率 1 USD = {rate:g} CNY）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
