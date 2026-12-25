@@ -118,7 +118,7 @@ models:
     # - qwen3.7-max-2026-05-20
     # - qwen3.7-max-2026-06-08
     # - qwen3.7-max-preview
-    - qwen3.7-plus
+    # - qwen3.7-plus
     # - qwen3.7-plus-2026-05-26
     # - qwen3.7-text-embedding
     # - qwen3.8-2.4t-a95b
@@ -194,7 +194,7 @@ models:
     # - claude-sonnet-4-6
     # - claude-sonnet-5
     # - claude-sonnet-5-5
-    - claude-sonnet-5-6
+    # - claude-sonnet-5-6
   arcee:
     # - trinity-large-thinking  # deprecated
   bailing:
@@ -302,7 +302,7 @@ models:
     # - gemini-3-pro-preview  # removed
     # - gemini-3.1-flash-image  # deprecated
     # - gemini-3.1-flash-image-preview  # removed
-    - gemini-3.1-flash-lite
+    # - gemini-3.1-flash-lite
     # - gemini-3.1-flash-lite-image
     # - gemini-3.1-flash-lite-preview  # removed
     # - gemini-3.1-flash-live-preview
@@ -323,18 +323,18 @@ models:
     # - gemini-3.8-live
     # - gemini-3.8-live-extended-thinking
     # - gemini-4-argon  # deprecated
-    - gemini-4-carbon
+    # - gemini-4-carbon
     # - gemini-4-hydrogen
     # - gemini-4-live
     # - gemini-4-live-translate
-    # - gemini-4-neon
+    - gemini-4-neon
     # - gemini-decision-1
     # - gemini-decision-2
     # - gemini-embedding-001
     # - gemini-embedding-2
     # - gemini-flash-latest
     # - gemini-flash-lite-latest
-    # - gemini-helium
+    - gemini-helium
     # - gemini-live-1
     # - gemini-live-2.5-flash  # removed
     # - gemini-live-2.5-flash-preview-native-audio  # removed
@@ -378,7 +378,7 @@ models:
     # - muse-spark-1.1
     # - muse-spark-1.2
     # - muse-spark-1.2-contributor
-    - muse-spark-1.3
+    # - muse-spark-1.3
     # - muse-spark-1.3-contributor
     # - muse-wonder-1.0
   minimax:
@@ -391,8 +391,8 @@ models:
     # - MiniMax-M2.7  # deprecated
     # - MiniMax-M2.7-highspeed  # deprecated
     # - MiniMax-M3
-    - MiniMax-M3.1-Flash
-    - MiniMax-M4
+    # - MiniMax-M3.1-Flash
+    # - MiniMax-M4
     # - MiniMax-M4-Highspeed
   mistral:
     # - codestral-2508  # deprecated
@@ -418,7 +418,7 @@ models:
     # - ministral-8b-latest
     # - mistral-5-0-flash
     # - mistral-5-0-nano
-    - mistral-5-flash
+    # - mistral-5-flash
     # - mistral-5-nano
     # - mistral-embed
     # - mistral-embed-2312
@@ -511,13 +511,13 @@ models:
     # - gpt-5.3-codex-spark  # removed
     # - gpt-5.3-codex-spark-preview  # removed
     # - gpt-5.4
-    - gpt-5.4-mini
+    # - gpt-5.4-mini
     # - gpt-5.4-nano  # deprecated
     # - gpt-5.4-pro
     # - gpt-5.5
     # - gpt-5.5-cyber
     # - gpt-5.5-pro
-    - gpt-5.6
+    # - gpt-5.6
     # - gpt-5.6-cyber
     # - gpt-5.6-luna
     # - gpt-5.6-sol
@@ -525,7 +525,7 @@ models:
     # - gpt-6-astra
     # - gpt-6-astra-healthcare
     # - gpt-6-cyber
-    # - gpt-6-luna
+    - gpt-6-luna
     # - gpt-6-luna-healthcare
     # - gpt-6-rosalind
     # - gpt-6-sol
@@ -627,7 +627,7 @@ models:
     # - hy-role
     # - hy3
     # - hy3-preview  # removed
-    # - hy4
+    - hy4
     - hy4-flash
     # - hy4-preview  # removed
     # - kinfra-text-embedding-0.6b
@@ -671,7 +671,7 @@ models:
     # - doubao-seed-2-1-pro-260628
     - doubao-seed-2-1-pro-260915
     # - doubao-seed-2-1-turbo-260628
-    # - doubao-seed-2-2-turbo-261215
+    - doubao-seed-2-2-turbo-261215
     # - doubao-seed-character-251128
     # - doubao-seed-character-260628
     # - doubao-seed-evolving
@@ -707,7 +707,7 @@ models:
     # - grok-4.20-multi-agent-0309
     # - grok-4.20-multi-agent-beta-latest  # removed
     # - grok-4.20-multi-agent-experimental-beta-0304  # removed
-    # - grok-4.3
+    - grok-4.3
     # - grok-4.5
     # - grok-4.6
     - grok-4.7
@@ -726,7 +726,7 @@ models:
     # - mimo-v2.5-tts-voiceclone
     # - mimo-v2.5-tts-voicedesign
     - mimo-v2.6-flash
-    # - mimo-v2.6-pro
+    - mimo-v2.6-pro
     # - mimo-v2.6-pro-ultraspeed
   zai:
     # - glm-4-32b-0414-128k
