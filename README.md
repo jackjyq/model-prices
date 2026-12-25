@@ -29,6 +29,8 @@ models:
 
 对于分时段计价的模型（如 DeepSeek），表格会自动分别列出「闲」和「峰」两行，峰时价格按倍率计算。
 
+未单独提供缓存输入或缓存写入价格的模型，按数据源规则以输入价计费展示（单元格下方虚线、悬停有提示）。
+
 ## 本地预览
 
 需要 [uv](https://docs.astral.sh/uv/)：
@@ -42,6 +44,12 @@ uv run build.py
 
 ```sh
 uv run build.py --snapshot snapshot.json
+```
+
+运行测试：
+
+```sh
+uv run tests/test_build.py
 ```
 
 ## 发布到 GitHub Pages

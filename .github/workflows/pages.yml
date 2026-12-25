@@ -25,6 +25,9 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
+      - name: Run tests
+        run: uv run tests/test_build.py
+
       - name: Build static site
         run: uv run build.py
 

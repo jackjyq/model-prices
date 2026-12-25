@@ -11,8 +11,10 @@ Price data comes from https://github.com/wakamex/model-prices (published snapsho
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
+import math
 import re
 import sys
 import urllib.request
@@ -31,9 +33,13 @@ SNAPSHOT_INDEX = "https://raw.githubusercontent.com/wakamex/model-prices/data/v2
 SNAPSHOT_URL = "https://raw.githubusercontent.com/wakamex/model-prices/data/v2/{sha}.json"
 
 
-def fetch_json(url: str) -> dict:
+class BuildError(Exception):
+    """A build failure with a message meant for the user."""
+
+
+def fetch_bytes(url: str) -> bytes:
     with urllib.request.urlopen(url, timeout=60) as response:
-        return json.load(response)
+        return response.read()
 
 
 def parse_time(value: str | None) -> datetime:
@@ -47,10 +53,21 @@ def load_snapshot(path: str | None) -> tuple[dict, str]:
     """Return (snapshot, published_at). `path` reads a local snapshot JSON."""
     if path:
         snapshot = json.loads(Path(path).read_text(encoding="utf-8"))
-        return snapshot, snapshot.get("updated_at", "")
-    index = fetch_json(SNAPSHOT_INDEX)
-    snapshot = fetch_json(SNAPSHOT_URL.format(sha=index["sha256"]))
-    return snapshot, index.get("published_at", snapshot.get("updated_at", ""))
+        updated = snapshot.get("updated_at", "")
+    else:
+        index = json.loads(fetch_bytes(SNAPSHOT_INDEX))
+        expected = index["sha256"]
+        data = fetch_bytes(SNAPSHOT_URL.format(sha=expected))
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != expected:
+            raise BuildError(f"快照校验失败：期望 {expected}，实际 {actual}")
+        snapshot = json.loads(data)
+        updated = index.get("published_at", snapshot.get("updated_at", ""))
+    if snapshot.get("schema") != 2:
+        raise BuildError(f"不支持的快照 schema：{snapshot.get('schema')}（需要 2）")
+    if not isinstance(snapshot.get("prices"), dict):
+        raise BuildError("快照缺少 prices 字段")
+    return snapshot, updated
 
 
 def current_rates(entries: dict, now: datetime) -> dict | None:
@@ -141,12 +158,18 @@ def collect_rows(config: dict, snapshot: dict, now: datetime) -> list[dict]:
     selected = config.get("models") or {}
     prices = snapshot.get("prices", {})
     rows = []
+    seen: set[tuple[str, str]] = set()
     for provider, models in selected.items():
         if not models:
             continue
         provider_prices = prices.get(provider, {})
         for model in models:
             model = str(model)
+            key = (str(provider), model)
+            if key in seen:
+                print(f"warning: {provider}/{model} 重复配置，已忽略", file=sys.stderr)
+                continue
+            seen.add(key)
             entries = provider_prices.get(model)
             if not entries:
                 print(f"warning: {provider}/{model} 不在价格数据中，已跳过", file=sys.stderr)
@@ -181,9 +204,28 @@ def collect_rows(config: dict, snapshot: dict, now: datetime) -> list[dict]:
     return rows
 
 
-def price_cell(usd: float | None, rate: float) -> str:
+def effective_price(rates: dict, field: str) -> tuple[float | None, bool]:
+    """The price shown for a column, and whether it falls back to the input price.
+
+    model-prices bills a cache read or cache write with no stated price at the input price.
+    """
+    value = rates.get(field)
+    if value is not None:
+        return value, False
+    if field in ("cache_read", "cache_write") and rates.get("input") is not None:
+        return rates["input"], True
+    return None, False
+
+
+def price_cell(rates: dict, field: str, rate: float) -> str:
+    usd, fallback = effective_price(rates, field)
     if usd is None:
         return '<td class="num muted">-</td>'
+    if fallback:
+        return (
+            '<td class="num derived" title="未单独定价，按输入价计费">'
+            f"{html.escape(money(usd, rate))}</td>"
+        )
     return f'<td class="num">{html.escape(money(usd, rate))}</td>'
 
 
@@ -192,8 +234,9 @@ def render_html(rows: list[dict], rate: float, updated: str, providers_html: str
     for row in rows:
         rates = row["rates"]
         tiers = rates.get("tiers") or []
-        if tiers:
-            above = min(tier["above"] for tier in tiers if tier.get("above"))
+        thresholds = [tier["above"] for tier in tiers if tier.get("above")]
+        if thresholds:
+            above = min(thresholds)
             note = tier_note(tiers, rate)
             longer = (
                 f'<td class="num" title="{html.escape(note)}">&gt; {above // 1000:,}K</td>'
@@ -206,10 +249,10 @@ def render_html(rows: list[dict], rate: float, updated: str, providers_html: str
             "<tr>"
             f'<td><span class="model">{html.escape(row["display"])}</span>'
             f'<span class="provider">{html.escape(row["provider"])}</span></td>'
-            f'{price_cell(rates.get("input"), rate)}'
-            f'{price_cell(rates.get("cache_read"), rate)}'
-            f'{price_cell(rates.get("cache_write"), rate)}'
-            f'{price_cell(rates.get("output"), rate)}'
+            f'{price_cell(rates, "input", rate)}'
+            f'{price_cell(rates, "cache_read", rate)}'
+            f'{price_cell(rates, "cache_write", rate)}'
+            f'{price_cell(rates, "output", rate)}'
             f"{longer}"
             f'<td class="num muted">{html.escape(since) if since else "-"}</td>'
             "</tr>"
@@ -278,6 +321,9 @@ tbody tr:hover {{ background: var(--hover); }}
 .model {{ font-weight: 600; }}
 .provider {{ display: block; font-size: .8rem; color: var(--muted); font-weight: 400; }}
 .num {{ font-variant-numeric: tabular-nums; }}
+.derived {{
+  text-decoration: underline dotted; text-underline-offset: 3px; cursor: help;
+}}
 .providers {{
   margin-top: 1.25rem; padding: 1rem 1.25rem; background: var(--card);
   border: 1px solid var(--border); border-radius: 10px; font-size: .92rem;
@@ -326,12 +372,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--snapshot", help="本地 snapshot JSON 路径（默认在线下载最新数据）")
     args = parser.parse_args(argv)
 
-    config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8")) or {}
-    rate = float(config.get("exchange_rate", 7.2))
-    if rate <= 0:
-        parser.error("exchange_rate 必须大于 0")
+    try:
+        config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as error:
+        parser.error(f"无法读取配置文件：{error}")
+    if not isinstance(config, dict):
+        parser.error("config.yaml 格式错误：顶层应为映射")
+    if not isinstance(config.get("models") or {}, dict):
+        parser.error("config.yaml 格式错误：models 应为按厂商分组的映射")
+    try:
+        rate = float(config.get("exchange_rate", 7.2))
+    except (TypeError, ValueError):
+        parser.error("exchange_rate 必须是数字")
+    if not math.isfinite(rate) or rate <= 0:
+        parser.error("exchange_rate 必须是大于 0 的有限数字")
 
-    snapshot, updated = load_snapshot(args.snapshot)
+    try:
+        snapshot, updated = load_snapshot(args.snapshot)
+    except (BuildError, OSError, ValueError) as error:
+        print(f"错误：{error}", file=sys.stderr)
+        return 1
     rows = collect_rows(config, snapshot, datetime.now(timezone.utc))
 
     providers_md = PROVIDERS_PATH.read_text(encoding="utf-8") if PROVIDERS_PATH.exists() else ""
