@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml"]
+# dependencies = ["pyyaml", "markdown"]
 # ///
 """Build a static HTML table of LLM prices in CNY from config.yaml.
 
@@ -19,10 +19,12 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import markdown
 import yaml
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.yaml"
+PROVIDERS_PATH = ROOT / "providers.md"
 OUTPUT_PATH = ROOT / "public" / "index.html"
 
 SNAPSHOT_INDEX = "https://raw.githubusercontent.com/wakamex/model-prices/data/v2/latest.json"
@@ -185,7 +187,7 @@ def price_cell(usd: float | None, rate: float) -> str:
     return f'<td class="num">{html.escape(money(usd, rate))}</td>'
 
 
-def render_html(rows: list[dict], rate: float, updated: str) -> str:
+def render_html(rows: list[dict], rate: float, updated: str, providers_html: str = "") -> str:
     body = []
     for row in rows:
         rates = row["rates"]
@@ -228,6 +230,9 @@ def render_html(rows: list[dict], rate: float, updated: str) -> str:
         dt = parse_time(updated)
         updated_text = f"（数据更新于 {dt.strftime('%Y-%m-%d %H:%M')} UTC）"
     rate_text = f"{rate:g}"
+    providers_section = (
+        f'<section class="providers">{providers_html}</section>' if providers_html else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -273,6 +278,19 @@ tbody tr:hover {{ background: var(--hover); }}
 .model {{ font-weight: 600; }}
 .provider {{ display: block; font-size: .8rem; color: var(--muted); font-weight: 400; }}
 .num {{ font-variant-numeric: tabular-nums; }}
+.providers {{
+  margin-top: 1.25rem; padding: 1rem 1.25rem; background: var(--card);
+  border: 1px solid var(--border); border-radius: 10px; font-size: .92rem;
+}}
+.providers h2 {{ font-size: 1.15rem; margin: 0 0 .75rem; }}
+.providers h3 {{ font-size: 1rem; margin: 1rem 0 .35rem; }}
+.providers h3:first-of-type {{ margin-top: 0; }}
+.providers ul {{ margin: .35rem 0 .75rem; padding-left: 1.25rem; }}
+.providers li {{ margin: .2rem 0; }}
+.providers code {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .85em; background: var(--head); padding: .1rem .35rem; border-radius: 4px;
+}}
 .muted {{ color: var(--muted); }}
 .empty {{ color: var(--muted); padding: 1.5rem; background: var(--card);
   border: 1px solid var(--border); border-radius: 10px; }}
@@ -288,6 +306,7 @@ a:hover {{ text-decoration: underline; }}
     <p class="subtitle">单位：人民币元 / 百万 tokens · 按 1 USD = {rate_text} CNY 换算 · 按输入价格从低到高排序 · 分时段计价的模型分别列出闲时和峰时</p>
   </header>
   {table_html}
+  {providers_section}
   <footer>
     <p>价格数据：<a href="https://github.com/wakamex/model-prices">wakamex/model-prices</a>{updated_text}
        · 汇率：1 USD = {rate_text} CNY</p>
@@ -313,9 +332,12 @@ def main(argv: list[str] | None = None) -> int:
     snapshot, updated = load_snapshot(args.snapshot)
     rows = collect_rows(config, snapshot, datetime.now(timezone.utc))
 
+    providers_md = PROVIDERS_PATH.read_text(encoding="utf-8") if PROVIDERS_PATH.exists() else ""
+    providers_html = markdown.markdown(providers_md) if providers_md.strip() else ""
+
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(render_html(rows, rate, updated), encoding="utf-8")
+    output.write_text(render_html(rows, rate, updated, providers_html), encoding="utf-8")
     print(f"已生成 {output}（{len(rows)} 个模型，汇率 1 USD = {rate:g} CNY）")
     return 0
 
