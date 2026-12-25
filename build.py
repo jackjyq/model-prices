@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import re
 import sys
 import urllib.request
 from datetime import datetime, timezone
@@ -98,6 +99,42 @@ def tier_note(tiers: list[dict], rate: float) -> str:
     return "；".join(parts)
 
 
+def active_schedule(snapshot: dict, provider: str, model: str, now: datetime) -> dict | None:
+    """The time-of-day pricing schedule in effect now for this model, if any."""
+    best: tuple[datetime, dict] | None = None
+    for schedule in snapshot.get("schedules", {}).get("schedule", []):
+        if schedule.get("provider") != provider:
+            continue
+        start = parse_time(schedule.get("valid_from"))
+        until = schedule.get("valid_until")
+        if start > now or (until and parse_time(until) <= now):
+            continue
+        pattern = schedule.get("models")
+        if pattern and not re.search(pattern, model):
+            continue
+        if best is None or start > best[0]:
+            best = (start, schedule)
+    return best[1] if best else None
+
+
+PRICE_FIELDS = ("input", "output", "cache_read", "cache_write", "cache_read_explicit")
+
+
+def scaled_rates(rates: dict, factor: float) -> dict:
+    """Rates with every token price multiplied by a factor (peak or off-peak pricing)."""
+    scaled = dict(rates)
+    for key in PRICE_FIELDS:
+        if rates.get(key) is not None:
+            scaled[key] = rates[key] * factor
+    if rates.get("tiers"):
+        scaled["tiers"] = [
+            {**tier, **{key: tier[key] * factor for key in PRICE_FIELDS
+                        if tier.get(key) is not None}}
+            for tier in rates["tiers"]
+        ]
+    return scaled
+
+
 def collect_rows(config: dict, snapshot: dict, now: datetime) -> list[dict]:
     selected = config.get("models") or {}
     prices = snapshot.get("prices", {})
@@ -116,7 +153,24 @@ def collect_rows(config: dict, snapshot: dict, now: datetime) -> list[dict]:
             if not rates:
                 print(f"warning: {provider}/{model} 没有可用价格，已跳过", file=sys.stderr)
                 continue
-            rows.append({"provider": str(provider), "model": model, "rates": rates})
+            schedule = active_schedule(snapshot, str(provider), model, now)
+            if schedule and schedule.get("peak_multiplier") is not None:
+                # 基准价为闲时价，峰时价 = 基准价 × 倍率
+                factor = float(schedule["peak_multiplier"])
+                rows.append({"provider": str(provider), "model": model,
+                             "display": f"{model}（闲）", "rates": rates})
+                rows.append({"provider": str(provider), "model": model,
+                             "display": f"{model}（峰）", "rates": scaled_rates(rates, factor)})
+            elif schedule and schedule.get("off_peak_multiplier", {}).get(model) is not None:
+                # 基准价为峰时价，闲时价 = 基准价 × 折扣倍率
+                factor = float(schedule["off_peak_multiplier"][model])
+                rows.append({"provider": str(provider), "model": model,
+                             "display": f"{model}（峰）", "rates": rates})
+                rows.append({"provider": str(provider), "model": model,
+                             "display": f"{model}（闲）", "rates": scaled_rates(rates, factor)})
+            else:
+                rows.append({"provider": str(provider), "model": model,
+                             "display": model, "rates": rates})
     rows.sort(key=lambda row: (
         row["rates"].get("input") or 0,
         row["rates"].get("output") or 0,
@@ -148,7 +202,7 @@ def render_html(rows: list[dict], rate: float, updated: str) -> str:
         since = (rates.get("valid_from") or "")[:10]
         body.append(
             "<tr>"
-            f'<td><span class="model">{html.escape(row["model"])}</span>'
+            f'<td><span class="model">{html.escape(row["display"])}</span>'
             f'<span class="provider">{html.escape(row["provider"])}</span></td>'
             f'{price_cell(rates.get("input"), rate)}'
             f'{price_cell(rates.get("cache_read"), rate)}'
@@ -231,7 +285,7 @@ a:hover {{ text-decoration: underline; }}
 <main>
   <header>
     <h1>大模型价格表</h1>
-    <p class="subtitle">单位：人民币元 / 百万 tokens · 按 1 USD = {rate_text} CNY 换算 · 按输入价格从低到高排序</p>
+    <p class="subtitle">单位：人民币元 / 百万 tokens · 按 1 USD = {rate_text} CNY 换算 · 按输入价格从低到高排序 · 分时段计价的模型分别列出闲时和峰时</p>
   </header>
   {table_html}
   <footer>

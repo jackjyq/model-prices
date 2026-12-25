@@ -127,7 +127,7 @@ models:
     # - qwen3.8-max
     # - qwen3.8-max-0902
     # - qwen3.8-omni-flash
-    # - qwen4-35b-a3b
+    - qwen4-35b-a3b
     - qwen4-max
     # - qwq-plus  # removed
     # - text-embedding-v3
@@ -628,7 +628,7 @@ models:
     # - hy3
     # - hy3-preview  # removed
     # - hy4
-    # - hy4-flash
+    - hy4-flash
     # - hy4-preview  # removed
     # - kinfra-text-embedding-0.6b
     # - kinfra-text-embedding-4b
@@ -667,7 +667,7 @@ models:
     # - doubao-seed-2-0-lite-260428
     # - doubao-seed-2-0-mini-260428
     # - doubao-seed-2-0-pro-260215  # deprecated
-    # - doubao-seed-2-1-lite-260915
+    - doubao-seed-2-1-lite-260915
     # - doubao-seed-2-1-pro-260628
     - doubao-seed-2-1-pro-260915
     # - doubao-seed-2-1-turbo-260628
@@ -725,7 +725,7 @@ models:
     # - mimo-v2.5-tts
     # - mimo-v2.5-tts-voiceclone
     # - mimo-v2.5-tts-voicedesign
-    # - mimo-v2.6-flash
+    - mimo-v2.6-flash
     # - mimo-v2.6-pro
     # - mimo-v2.6-pro-ultraspeed
   zai:
